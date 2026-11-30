@@ -70,16 +70,65 @@ void LocalFileSystem::writeInodeRegion(super_t *super, inode_t *inodes) {
   }
 }
 
+static int blocksFor(int size) {
+  return (size + UFS_BLOCK_SIZE - 1) / UFS_BLOCK_SIZE;
+}
+
+static bool allocated(const vector<unsigned char> &bitmap, int index) {
+  return (bitmap[index / 8] & (1u << (index % 8))) != 0;
+}
+
 int LocalFileSystem::lookup(int parentInodeNumber, string name) {
-  return 0;
+  inode_t parent;
+  if (stat(parentInodeNumber, &parent) < 0 || parent.type != UFS_DIRECTORY)
+    return -EINVALIDINODE;
+
+  vector<dir_ent_t> entries(parent.size / sizeof(dir_ent_t));
+  int result = read(parentInodeNumber, entries.data(), parent.size);
+  if (result < 0)
+    return result;
+  for (const auto &entry : entries) {
+    if (entry.inum >= 0 && name == entry.name)
+      return entry.inum;
+  }
+  return -ENOTFOUND;
 }
 
 int LocalFileSystem::stat(int inodeNumber, inode_t *inode) {
+  super_t super;
+  readSuperBlock(&super);
+  if (inodeNumber < 0 || inodeNumber >= super.num_inodes)
+    return -EINVALIDINODE;
+
+  vector<unsigned char> bitmap(super.inode_bitmap_len * UFS_BLOCK_SIZE);
+  readInodeBitmap(&super, bitmap.data());
+  if (!allocated(bitmap, inodeNumber))
+    return -EINVALIDINODE;
+
+  vector<inode_t> inodes(super.num_inodes);
+  readInodeRegion(&super, inodes.data());
+  *inode = inodes[inodeNumber];
   return 0;
 }
 
 int LocalFileSystem::read(int inodeNumber, void *buffer, int size) {
-  return 0;
+  if (size < 0)
+    return -EINVALIDSIZE;
+  inode_t inode;
+  int result = stat(inodeNumber, &inode);
+  if (result < 0)
+    return result;
+
+  int bytes = min(size, inode.size);
+  unsigned char block[UFS_BLOCK_SIZE];
+  unsigned char *output = static_cast<unsigned char *>(buffer);
+  for (int i = 0; i < blocksFor(bytes); i++) {
+    int offset = i * UFS_BLOCK_SIZE;
+    int count = min(UFS_BLOCK_SIZE, bytes - offset);
+    disk->readBlock(inode.direct[i], block);
+    memcpy(output + offset, block, count);
+  }
+  return bytes;
 }
 
 int LocalFileSystem::create(int parentInodeNumber, int type, string name) {
@@ -93,4 +142,3 @@ int LocalFileSystem::write(int inodeNumber, const void *buffer, int size) {
 int LocalFileSystem::unlink(int parentInodeNumber, string name) {
   return 0;
 }
-
