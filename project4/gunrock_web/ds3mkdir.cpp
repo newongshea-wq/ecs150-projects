@@ -24,5 +24,17 @@ int main(int argc, char *argv[]) {
   string directory = string(argv[3]);
   */
   
+  Disk disk(argv[1], UFS_BLOCK_SIZE);
+  LocalFileSystem fs(&disk);
+  try {
+    size_t used;
+    int inum = stoi(argv[2], &used);
+    if (used != string(argv[2]).size() || fs.create(inum, UFS_DIRECTORY, argv[3]) < 0)
+      throw invalid_argument("operation");
+  } catch (...) {
+    cerr << "Error creating directory" << endl;
+    return 1;
+  }
+
   return 0;
 }
